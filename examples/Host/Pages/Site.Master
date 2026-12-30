@@ -1,0 +1,40 @@
+<%@ Master Language="C#" AutoEventWireup="true" CodeBehind="Site.Master.cs" Inherits="Samples.SiteMaster" %>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/css/site.css" />
+    <title>ASPX compatibility samples</title>
+</head>
+<body>
+<form id="siteForm" runat="server">
+    <header class="site-header">
+        <div class="header-inner">
+            <a class="brand" href="/">
+                <span class="brand-mark" aria-hidden="true">&lt;/&gt;</span>
+                <span>ASPX Core <small>Compatibility playground</small></span>
+            </a>
+            <nav class="site-nav" aria-label="Sample pages">
+                <a href="/">Home</a>
+                <a href="/Greeting.aspx">Greeting</a>
+                <a href="/Counter.aspx">Counter</a>
+                <a href="/MasterDemo.aspx">Master page</a>
+            </nav>
+            <span class="status-badge"><span aria-hidden="true"></span> <asp:Label ID="RequestStatus" runat="server" /></span>
+        </div>
+    </header>
+    <main class="page-content">
+        <asp:ContentPlaceHolder ID="MainContent" runat="server">
+            <p>No content supplied.</p>
+        </asp:ContentPlaceHolder>
+    </main>
+    <footer class="site-footer">
+        <asp:ContentPlaceHolder ID="FooterContent" runat="server">
+            <p>Experimental compatibility runtime.</p>
+        </asp:ContentPlaceHolder>
+    </footer>
+</form>
+</body>
+</html>

@@ -1,0 +1,4 @@
+<%@ Master Language="C#" MasterPageFile="~/Other.master" %>
+<form id="form1" runat="server">
+  <asp:ContentPlaceHolder ID="MainContent" runat="server" />
+</form>

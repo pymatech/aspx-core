@@ -1,0 +1,5 @@
+<%@ Master Language="C#" %>
+<form id="form1" runat="server">
+  <asp:Label ID="Shared" runat="server" />
+  <asp:ContentPlaceHolder ID="MainContent" runat="server" />
+</form>

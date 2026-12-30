@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.7" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" PrivateAssets="all" />
+    <ProjectReference Include="../../src/AspxCompat/AspxCompat.csproj" />
+    <ProjectReference Include="../../tools/AspxCompat.Inventory/AspxCompat.Inventory.csproj" />
+    <None Include="../../examples/Host/Pages/**/*" Link="Pages/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../examples/Host/wwwroot/**/*" Link="wwwroot/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Pages/**/*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Pages/**/*.cs" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Remove="Pages/**/*.cs" />
+  </ItemGroup>
+</Project>

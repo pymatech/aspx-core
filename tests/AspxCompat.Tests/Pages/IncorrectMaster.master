@@ -1,0 +1,5 @@
+<%@ Master Language="C#" CodeBehind="IncorrectMaster.master.cs" Inherits="Fixtures.IncorrectMaster" %>
+<form id="form1" runat="server">
+  <asp:Label ID="Status" runat="server" />
+  <asp:ContentPlaceHolder ID="MainContent" runat="server" />
+</form>

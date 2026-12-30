@@ -1,0 +1,6 @@
+<%@ Master Language="C#" AutoEventWireup="false" CodeBehind="interactive.MASTER.cs" Inherits="Fixtures.InteractiveMaster" %>
+<form id="form1" runat="server">
+  <asp:Label ID="Status" runat="server" />
+  <asp:Button ID="MasterButton" runat="server" Text="Master event" OnClick="MasterButton_Click" />
+  <asp:ContentPlaceHolder ID="MainContent" runat="server" />
+</form>
