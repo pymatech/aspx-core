@@ -1,9 +1,13 @@
 using Microsoft.AspNetCore.Builder;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.DependencyInjection;
 using System.Reflection;
+using System.Web.SessionState;
 using System.Web.UI.WebControls;
 
 namespace AspxCompat;
+
+public sealed record MarkupElement(string TagName, IReadOnlyDictionary<string, string> Attributes, string InnerMarkup);
 
 public sealed class AspxCompatibilityOptions
 {
@@ -11,7 +15,40 @@ public sealed class AspxCompatibilityOptions
     internal Dictionary<string, Type> Controls { get; } = new(StringComparer.OrdinalIgnoreCase);
     internal List<string> SourceFiles { get; } = [];
     internal List<Assembly> References { get; } = [];
+    internal Dictionary<string, Func<MarkupElement, string>> Substitutes { get; } = new(StringComparer.OrdinalIgnoreCase);
+    internal List<string> Namespaces { get; } = [];
+    internal bool SessionEnabled { get; private set; }
+    internal Action<HttpSessionState>? SessionStart { get; private set; }
+    internal TimeSpan SessionTimeout { get; private set; }
     internal string? ApplicationRoot { get; private set; }
+
+    /// <summary>
+    /// Replaces an otherwise unsupported server element with host-supplied HTML.
+    /// The output is not encoded.
+    /// </summary>
+    public void AddMarkupSubstitute(string tagName, Func<MarkupElement, string> render)
+    {
+        if (string.IsNullOrWhiteSpace(tagName) || !tagName.Contains(':'))
+            throw new ArgumentException("Element names must include a tag prefix.", nameof(tagName));
+        ArgumentNullException.ThrowIfNull(render);
+        Substitutes.Add(tagName, render);
+    }
+
+    /// <summary>Imports a namespace into server expressions, like web.config pages/namespaces.</summary>
+    public void AddNamespace(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Split('.').Any(part => !SyntaxFacts.IsValidIdentifier(part)))
+            throw new ArgumentException("A C# namespace name is required.", nameof(name));
+        Namespaces.Add(name);
+    }
+
+    /// <summary>Enables in-process session state; objects are stored by reference and never serialized.</summary>
+    public void EnableSession(Action<HttpSessionState>? onStart = null, TimeSpan? timeout = null)
+    {
+        SessionEnabled = true;
+        SessionStart = onStart;
+        SessionTimeout = timeout ?? TimeSpan.FromMinutes(20);
+    }
 
     public void SetApplicationRoot(string path)
     {
@@ -66,6 +103,7 @@ public static class AspxCompatibilityExtensions
         services.AddSingleton(options);
         services.AddDataProtection();
         services.AddSingleton<PageCompiler>();
+        services.AddSingleton<SessionStore>();
         return services;
     }
 

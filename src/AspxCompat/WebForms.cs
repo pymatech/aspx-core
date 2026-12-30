@@ -1,13 +1,4 @@
-using System.Net;
 using System.Text.Encodings.Web;
-
-namespace System.Web
-{
-    public sealed class HttpServerUtility
-    {
-        public string HtmlEncode(string value) => WebUtility.HtmlEncode(value);
-    }
-}
 
 namespace System.Web.UI
 {
@@ -30,13 +21,17 @@ namespace System.Web.UI
     public class Page : TemplateControl
     {
         public bool IsPostBack { get; internal set; }
+        public string Title { get; set; } = "";
         public System.Web.HttpServerUtility Server { get; } = new();
+        public System.Web.SessionState.HttpSessionState Session => System.Web.HttpContext.Current!.Session;
         public MasterPage? Master { get; internal set; }
     }
 
     public class MasterPage : TemplateControl
     {
         public Page Page { get; internal set; } = null!;
+        public System.Web.HttpServerUtility Server => Page.Server;
+        public System.Web.SessionState.HttpSessionState Session => Page.Session;
     }
 }
 

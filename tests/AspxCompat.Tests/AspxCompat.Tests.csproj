@@ -19,4 +19,7 @@
     <None Include="Pages/**/*.cs" CopyToOutputDirectory="PreserveNewest" />
     <Compile Remove="Pages/**/*.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\examples\EShop\EShop.csproj" />
+  </ItemGroup>
 </Project>

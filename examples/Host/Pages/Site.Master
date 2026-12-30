@@ -21,6 +21,7 @@
                 <a href="/Greeting.aspx">Greeting</a>
                 <a href="/Counter.aspx">Counter</a>
                 <a href="/MasterDemo.aspx">Master page</a>
+                <a href="/SessionDemo.aspx">Session</a>
             </nav>
             <span class="status-badge"><span aria-hidden="true"></span> <asp:Label ID="RequestStatus" runat="server" /></span>
         </div>

@@ -19,11 +19,40 @@ Open `/` at the URL printed by the host to navigate the sample pages.
 `/Greeting.aspx` demonstrates a form and postback, `/Counter.aspx` uses an
 unmodified Web Application-style code-behind and designer file, and
 `/MasterDemo.aspx` demonstrates master-page code-behind, a shared status
-control, and a postback. The
+control, and a postback, and `/SessionDemo.aspx` demonstrates server
+expressions and session state. The
 tests use an in-process ASP.NET Core server and run on macOS; they do not need
 .NET Framework. They exercise GET, multiple postbacks, designer fields,
 lifecycle ordering, DI control registration, state tampering, error reporting,
 and fixture integrity.
+
+## Run the eShop About page
+
+The unchanged `About.aspx`, `Site.Master`, and their code-behind from
+[eShopModernizing](https://github.com/dotnet-architecture/eShopModernizing)
+(MIT license, .NET Framework 4.7.2) run through a separate harness:
+
+```sh
+./examples/EShop/fetch-eshop.sh   # pinned revision, into the ignored external/ directory
+dotnet run --project examples/EShop
+```
+
+Set `ESHOP_ROOT` to use an existing copy of the `eShopLegacyWebForms` project
+directory. The eShop tests are skipped when the sources are absent. The harness
+uses the real `log4net` package, mirrors `Session_Start` in code, serves only the
+asset folders, and redirects `/` to `/About.aspx`.
+
+These **test substitutes are not implementations** of the Framework features:
+
+| Used by `Site.Master` | Substitute |
+| --- | --- |
+| `Scripts.Render` | Only `~/bundles/modernizr`, as a single script tag |
+| `webopt:BundleReference` | Only `~/Content/css`, as four unbundled stylesheet links |
+| `asp:ScriptManager` | jQuery, Bootstrap, and Respond script tags; **Web Forms and MS Ajax client scripts are omitted** |
+
+Unknown bundle paths or script names fail. Only `About.aspx` is registered;
+the other eShop pages need features that are not implemented. Output has not
+been compared with .NET Framework.
 
 ## Register pages and controls
 
@@ -49,11 +78,32 @@ methods. Built-in `asp:Label`, `asp:TextBox`, and `asp:Button` are registered
 automatically. Only explicitly registered routes are served; other requests
 continue through the ASP.NET Core pipeline.
 
+Further options:
+
+```csharp
+options.AddNamespace("My.Helpers");   // like <pages><namespaces> in web.config
+options.AddMarkupSubstitute("vendor:Widget", element => "<div></div>");
+options.EnableSession(session => session["User"] = "test", TimeSpan.FromMinutes(20));
+```
+
+A markup substitute replaces a server element with trusted HTML produced from
+its `TagName`, `Attributes`, and `InnerMarkup`. It has no control instance,
+lifecycle, state, or events. `EnableSession` takes the equivalent of
+`Session_Start`; `Global.asax` is not executed.
+
+Session state is held in the host's memory and objects are stored by reference,
+never serialized, so large state objects are not copied per request. It is lost
+on restart, is not shared between instances (multiple instances need sticky
+routing), and there is no memory limit. Requests for one session run one at a
+time. Clients that do not keep cookies get a new session on every request, each
+retained until it expires.
+
 CSS and other public assets are served by ASP.NET Core static-file middleware,
 not the compatibility runtime. The sample host serves `wwwroot` with
 `UseStaticFiles()`, and its pages link to `/css/site.css`. Existing ordinary
 relative or absolute asset URLs work when the host serves files at those
-URLs; Web Forms `~/` URL rewriting and bundling are not implemented. Keep
+URLs. Web Forms `~/` URLs are rewritten only on `link` elements inside a server
+`head` and on `<a runat="server">`; bundling is not implemented. Keep
 ASPX, code-behind, and other private files outside publicly served directories.
 
 Shared source files are compiled with each page; register only files needed by
@@ -71,7 +121,7 @@ dotnet run --project tools/AspxCompat.Inventory -- /path/to/legacy/application
 
 The tool reads the directory without modifying it and prints JSON with counts
 and file/line locations for markup controls, directives, server expressions,
-server script blocks, and `System.Web` using directives. It ignores `.git`,
+server script blocks, and `System.Web` using directives.  It ignores `.git`,
 `bin`, `obj`, and symbolic links. Names are normalized to lower case. This is a
 lexical inventory, not a compiler or compatibility guarantee: it cannot
 identify every API dependency and may misclassify unusual markup or C# comments.
@@ -79,14 +129,23 @@ Reports can contain sensitive file names; handle them as application data.
 
 As a baseline, the unchanged eShopModernizing Web Forms application at revision
 `63bc9ec4414d7e281dc9f9d7bdcf70030950457d` scans as 11 markup files and 36 C#
-files. It uses master pages, data-bound expressions, validators, and controls
-not yet supported by this runtime; **the application does not yet run here**.
+files. It uses data-bound expressions, validators, and controls not yet
+supported by this runtime; **only its About page runs here** (see above).
 
 ## Current supported subset
 
 - One C# `Page` directive, with `Inherits`, `CodeFile` or `CodeBehind`,
   `Language`, and optionally `AutoEventWireup`. The code-behind must be a C#
   partial class in a file alongside the page.
+- `<%: %>` (HTML encoded) and `<%= %>` expressions in markup (in a master, it
+  needs code-behind), and `<%-- --%>` comments. `<% %>` code blocks,
+  `<%# %>` data binding, and expressions in server control attributes are not
+  supported.
+- The `Title` directive attribute and `Page.Title`; server `head`,
+  `<a runat="server">`, and `asp:PlaceHolder`, without IDs or code access.
+- `Page.Session`, `HttpContext.Current.Session`, `HttpUtility`-style encoding via
+  `Server`, and `VirtualPathUtility.ToAbsolute`. `HttpContext` exposes no
+  request or response APIs.
 - Literal HTML, one `<form runat="server">`, and empty `asp:Label`,
   `asp:TextBox`, and `asp:Button` controls with quoted attributes. Controls
   support `ID`, `Text`, `CssClass`, and `runat`; buttons also support `OnClick`. Explicit
@@ -128,10 +187,10 @@ for supported parser errors and C# compilation errors. Compilation references
 the .NET runtime, the compatibility library, registered control assemblies,
 and explicitly registered assemblies.
 
-Inline server code and expressions, additional directives, nested master pages, user
+Server code blocks, additional directives, nested master pages, user
 controls, nested server controls, HTML server controls,
 arbitrary control properties/events, binding, validators, naming containers,
-session, request/response APIs, full lifecycle behavior, and existing framework
+request/response APIs, `Global.asax`, full lifecycle behavior, and existing framework
 assemblies are not implemented. Unsupported constructs should not be assumed to work; C#
 features depending on unimplemented APIs produce compilation errors. Web
 application projects using `CodeBehind` also need the referenced source file
@@ -147,17 +206,17 @@ validation, authorization, full event validation, and other Web Forms security
 semantics have not been implemented. Configure persistent/shared Data Protection
 keys if experimenting across host restarts or instances. Treat compilation
 errors as sensitive and use appropriate production error handling.
-The prototype has no session or server-side state store; its hidden state grows
-with control text and is not a solution for a multi-megabyte application state
-object.
+Hidden page state grows with control text; keep large objects in session, which
+stays on the server. The session cookie is `HttpOnly` and `SameSite=Lax`, and
+marked `Secure` only on HTTPS requests.
 
 ## Next milestones
 
 1. Compare representative fixtures against .NET Framework 4.8 on Windows,
    including emitted IDs, lifecycle order, post data, and state semantics.
-2. Extend master pages, expressions, and application APIs as needed to run a
-   simple eShop page unchanged; explicitly configure any test-only substitutes.
+2. Run the inventory tool on the target application to rank missing features.
 3. Implement naming containers, dynamic controls, state and event semantics,
    and security protections before adding data-bound controls.
-4. Add additional controls and APIs only as required by measured
+4. Run the eShop catalog list page (`Default.aspx`) unchanged.
+5. Add additional controls and APIs only as required by measured
    compatibility tests. Maintain a documented support matrix.

@@ -9,6 +9,8 @@ builder.Services.AddAspxCompatibility(options =>
     options.AddPage("/Greeting.aspx", Path.Combine(builder.Environment.ContentRootPath, "Pages/Greeting.aspx"));
     options.AddPage("/Counter.aspx", Path.Combine(builder.Environment.ContentRootPath, "Pages/Counter.aspx"));
     options.AddPage("/MasterDemo.aspx", Path.Combine(builder.Environment.ContentRootPath, "Pages/MasterDemo.aspx"));
+    options.AddPage("/SessionDemo.aspx", Path.Combine(builder.Environment.ContentRootPath, "Pages/SessionDemo.aspx"));
+    options.EnableSession(session => session["Started"] = DateTime.Now);
 });
 
 var app = builder.Build();

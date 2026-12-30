@@ -34,6 +34,8 @@ public sealed class PageTests
                     options.AddPage("/Greeting.aspx", Path.Combine(Pages, "Greeting.aspx"));
                     options.AddPage("/Counter.aspx", Path.Combine(Pages, "Counter.aspx"));
                     options.AddPage("/MasterDemo.aspx", Path.Combine(Pages, "MasterDemo.aspx"));
+                    options.AddPage("/SessionDemo.aspx", Path.Combine(Pages, "SessionDemo.aspx"));
+                    options.EnableSession(session => session["Started"] = DateTime.Now);
                     options.AddPage("/MasterLifecycle.aspx", Path.Combine(Pages, "MasterLifecycle.aspx"));
                     options.AddPage("/Lifecycle.aspx", Path.Combine(Pages, "Lifecycle.aspx"));
                     options.AddPage("/Unsupported.aspx", Path.Combine(Pages, "Unsupported.aspx"));
@@ -100,7 +102,7 @@ public sealed class PageTests
         var home = await client.GetStringAsync("/");
         Assert.Contains("Explore the samples", home);
         Assert.Contains("Experimental compatibility runtime.", home);
-        foreach (var route in new[] { "/Greeting.aspx", "/Counter.aspx", "/MasterDemo.aspx" })
+        foreach (var route in new[] { "/Greeting.aspx", "/Counter.aspx", "/MasterDemo.aspx", "/SessionDemo.aspx" })
         {
             Assert.Contains($"href=\"{route}\"", home);
             using var response = await client.GetAsync(route);
@@ -293,6 +295,7 @@ public sealed class PageTests
     [InlineData("/Greeting.aspx")]
     [InlineData("/Counter.aspx")]
     [InlineData("/MasterDemo.aspx")]
+    [InlineData("/SessionDemo.aspx")]
     public async Task Sample_pages_reference_a_served_stylesheet(string route)
     {
         using var server = CreateServer();

@@ -12,7 +12,7 @@ internal sealed class ComposedMarkup
     private readonly List<(int Offset, SourceFragment Fragment)> fragments = [];
 
     public string Text => text.ToString();
-    public bool HasMaster { get; set; }
+    public string? MasterPath { get; set; }
     public MasterDefinition? Master { get; set; }
 
     public void Append(SourceFragment fragment)
@@ -29,8 +29,15 @@ internal sealed class ComposedMarkup
         return MasterPageComposer.Error(fragment.Path, fragment.Source, position, message);
     }
 
+    public (string Path, int Line) Locate(int offset)
+    {
+        var (start, fragment) = fragments.Last(f => f.Offset <= offset);
+        var position = fragment.Start + Math.Min(offset - start, fragment.Length);
+        return (fragment.Path, 1 + fragment.Source.AsSpan(0, position).Count('\n'));
+    }
+
     public bool IsMasterSource(int offset) =>
-        Master != null && string.Equals(fragments.Last(f => f.Offset <= offset).Fragment.Path, Master.Path,
+        MasterPath != null && string.Equals(fragments.Last(f => f.Offset <= offset).Fragment.Path, MasterPath,
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 }
 
@@ -71,7 +78,7 @@ internal static class MasterPageComposer
         var contents = ReadContents(page, pagePath, tokens, directive);
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var placeholders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var result = new ComposedMarkup { HasMaster = true };
+        var result = new ComposedMarkup { MasterPath = masterPath };
         result.Append(new SourceFragment(pagePath, page, directive.Index, directive.Length));
         var masterTokens = Tokens(master, masterPath);
         var offset = 0;
@@ -112,6 +119,13 @@ internal static class MasterPageComposer
             if (!tag.Success) continue;
             var name = tag.Groups["name"].Value;
             var isEnd = tag.Groups["end"].Success;
+            if (!isEnd && options.Substitutes.ContainsKey(name))
+            {
+                // The substitute owns its child markup.
+                if (!tag.Groups["self"].Success)
+                    i = FindClosing(masterTokens, i + 1, name, masterPath, master, token.Index);
+                continue;
+            }
             if (!isEnd && name.Equals("asp:ContentPlaceHolder", StringComparison.OrdinalIgnoreCase))
             {
                 var attrs = MarkupSyntax.Attributes(tag.Groups["attrs"].Value, message => throw Error(masterPath, master, token.Index, message));
@@ -164,7 +178,7 @@ internal static class MasterPageComposer
             var token = tokens[i];
             if (!string.IsNullOrWhiteSpace(page[offset..token.Index]))
                 throw Error(path, page, offset, "Only Content controls are allowed outside a master page.");
-            if (token == directive)
+            if (token == directive || token.Value.StartsWith("<%--", StringComparison.Ordinal) && token.Value.EndsWith("--%>", StringComparison.Ordinal))
             {
                 offset = token.Index + token.Length;
                 continue;
@@ -234,16 +248,26 @@ internal static class MasterPageComposer
         for (var i = start; i < end; i++)
         {
             var tag = MarkupSyntax.Tag().Match(tokens[i].Value);
-            if (tag.Success) ValidateMasterTag(tag, path, source, tokens[i].Index, options, hasMasterClass);
+            if (!tag.Success) continue;
+            var name = tag.Groups["name"].Value;
+            if (options.Substitutes.ContainsKey(name))
+            {
+                if (!tag.Groups["end"].Success && !tag.Groups["self"].Success)
+                    i = FindClosing(tokens, i + 1, name, path, source, tokens[i].Index);
+                continue;
+            }
+            ValidateMasterTag(tag, path, source, tokens[i].Index, options, hasMasterClass);
         }
     }
 
     private static void ValidateMasterTag(Match tag, string path, string source, int position, AspxCompatibilityOptions options, bool hasMasterClass)
     {
         var name = tag.Groups["name"].Value;
-        if (name.Contains(':') && hasMasterClass && options.Controls.ContainsKey(name))
+        if (name.Equals("asp:PlaceHolder", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains(':') && hasMasterClass && options.Controls.ContainsKey(name))
             return;
-        if (name.Contains(':') || (MarkupSyntax.HasRunAt(tag.Groups["attrs"].Value) && !name.Equals("form", StringComparison.OrdinalIgnoreCase)))
+        if (name.Contains(':') || MarkupSyntax.HasRunAt(tag.Groups["attrs"].Value) &&
+            !new[] { "form", "head", "a" }.Contains(name, StringComparer.OrdinalIgnoreCase))
             throw Error(path, source, position, $"Master page server control '{name}' is not supported.");
     }
 

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Reflection;
 using System.Runtime.Loader;
 using System.Text;
 using Microsoft.CodeAnalysis;
@@ -6,7 +7,7 @@ using Microsoft.CodeAnalysis.CSharp;
 
 namespace AspxCompat;
 
-internal sealed record CompiledPage(ParsedPage Markup, Type PageType, Type? MasterType);
+internal sealed record CompiledPage(ParsedPage Markup, Type PageType, Type? MasterType, IReadOnlyDictionary<int, MethodInfo> Expressions);
 
 internal sealed class PageCompiler(AspxCompatibilityOptions options)
 {
@@ -47,8 +48,16 @@ internal sealed class PageCompiler(AspxCompatibilityOptions options)
         var compilation = CSharpCompilation.Create(
             "AspxPage_" + Guid.NewGuid().ToString("N"), trees, references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var expressions = parsed.Parts.OfType<ExpressionPart>().ToArray();
+        var orphan = expressions.FirstOrDefault(e => e.IsMaster && parsed.Master == null);
+        if (orphan != null)
+            throw new InvalidOperationException($"{orphan.Path}({orphan.Line}): Server expressions in a master page require a code-behind.");
+
         var generated = new StringBuilder("#nullable disable\n");
-        void GenerateFields(string className, IEnumerable<(string Id, Type Type)> fields)
+        foreach (var ns in new[] { "System", "System.Collections.Generic", "System.Linq", "System.Web", "System.Web.UI", "System.Web.UI.WebControls" }
+            .Concat(options.Namespaces).Distinct())
+            generated.Append("using ").Append(ns).Append(";\n");
+        void GenerateMembers(string className, IEnumerable<(string Id, Type Type)> fields, bool isMaster)
         {
             var symbol = compilation.GetTypeByMetadataName(className);
             var separator = className.LastIndexOf('.');
@@ -59,14 +68,18 @@ internal sealed class PageCompiler(AspxCompatibilityOptions options)
             foreach (var (id, type) in fields)
                 if (symbol?.GetMembers(id).OfType<IFieldSymbol>().Any() != true)
                     generated.Append("protected global::").Append(type.FullName!.Replace('+', '.')).Append(' ').Append(id).Append(";\n");
+            foreach (var expression in expressions.Where(e => e.IsMaster == isMaster))
+                generated.Append("public object __AspxExpression").Append(expression.Index).Append("() { return (\n#line ")
+                    .Append(expression.Line).Append(" \"").Append(expression.Path).Append("\"\n")
+                    .Append(expression.Code).Append("\n#line default\n); }\n");
             generated.Append("}\n");
             if (ns != null) generated.Append("}\n");
         }
 
-        GenerateFields(parsed.ClassName, parsed.Controls.Where(c => !c.IsMaster).Select(c => (c.Id, c.Type)));
+        GenerateMembers(parsed.ClassName, parsed.Controls.Where(c => !c.IsMaster).Select(c => (c.Id, c.Type)), isMaster: false);
         if (parsed.Master is { } masterDefinition)
-            GenerateFields(masterDefinition.ClassName, parsed.Controls.Where(c => c.IsMaster).Select(c => (c.Id, c.Type))
-                .Concat(masterDefinition.Placeholders.Select(id => (id, typeof(System.Web.UI.WebControls.ContentPlaceHolder)))));
+            GenerateMembers(masterDefinition.ClassName, parsed.Controls.Where(c => c.IsMaster).Select(c => (c.Id, c.Type))
+                .Concat(masterDefinition.Placeholders.Select(id => (id, typeof(System.Web.UI.WebControls.ContentPlaceHolder)))), isMaster: true);
         compilation = compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(generated.ToString(), path: path + ".generated.cs"));
         using var output = new MemoryStream();
         var result = compilation.Emit(output);
@@ -85,7 +98,9 @@ internal sealed class PageCompiler(AspxCompatibilityOptions options)
             if (!typeof(System.Web.UI.MasterPage).IsAssignableFrom(masterType) || masterType.IsAbstract)
                 throw new InvalidOperationException($"{masterInfo.Path}: '{masterInfo.ClassName}' must be a non-abstract System.Web.UI.MasterPage.");
         }
-        return new CompiledPage(parsed, type, masterType);
+        var methods = expressions.ToDictionary(e => e.Index,
+            e => (e.IsMaster ? masterType! : type).GetMethod("__AspxExpression" + e.Index)!);
+        return new CompiledPage(parsed, type, masterType, methods);
     }
 
     private static string ResolveFile(string directory, string fileName)

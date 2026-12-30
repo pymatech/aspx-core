@@ -1,3 +1,4 @@
+using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -7,6 +8,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
+using System.Web.SessionState;
 using System.Web.UI;
 using System.Web.UI.WebControls;
 
@@ -18,7 +20,8 @@ internal sealed class AspxMiddleware(
     RequestDelegate next,
     AspxCompatibilityOptions options,
     PageCompiler compiler,
-    IDataProtectionProvider protection)
+    IDataProtectionProvider protection,
+    SessionStore sessions)
 {
     private readonly IDataProtector protector = protection.CreateProtector("AspxCompat.PageState.v1");
     private const BindingFlags InstanceMembers = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -37,8 +40,30 @@ internal sealed class AspxMiddleware(
             return;
         }
 
+        var applicationPath = context.Request.PathBase.ToUriComponent() + "/";
+        var current = new System.Web.HttpContext(applicationPath);
+        System.Web.HttpContext.Current = current;
+        HttpSessionState? session = null;
+        try
+        {
+            await ExecuteAsync(context, file, applicationPath, async () =>
+            {
+                if (options.SessionEnabled)
+                    session = await sessions.AcquireAsync(context, current);
+            });
+        }
+        finally
+        {
+            if (session != null) sessions.Release(session);
+            System.Web.HttpContext.Current = null;
+        }
+    }
+
+    private async Task ExecuteAsync(HttpContext context, string file, string applicationPath, Func<Task> acquireSession)
+    {
         var compiled = compiler.Get(file);
         var page = (Page)ActivatorUtilities.CreateInstance(context.RequestServices, compiled.PageType);
+        page.Title = compiled.Markup.Title;
         var master = compiled.MasterType != null
             ? (MasterPage)ActivatorUtilities.CreateInstance(context.RequestServices, compiled.MasterType)
             : compiled.Markup.HasMaster ? new MasterPage() : null;
@@ -117,6 +142,9 @@ internal sealed class AspxMiddleware(
             clickedButton = clicked.SingleOrDefault();
         }
 
+        // The session lock and Session_Start are only needed once the request is known to be valid.
+        await acquireSession();
+
         master?.RaiseInit();
         page.RaiseInit();
         if (form != null && state != null)
@@ -160,6 +188,21 @@ internal sealed class AspxMiddleware(
                     break;
                 case FormEndPart: output.Append("</form>"); break;
                 case ControlPart control: output.Append(controls[control.Control.Id].Render()); break;
+                case ApplicationRootPart: output.Append(HtmlEncoder.Default.Encode(applicationPath)); break;
+                case TitlePart title:
+                    output.Append(page.Title.Length > 0 ? WebUtility.HtmlEncode(page.Title) : title.Fallback);
+                    break;
+                case SubstitutePart substitute:
+                    output.Append(options.Substitutes[substitute.Element.TagName](substitute.Element));
+                    break;
+                case ExpressionPart expression:
+                    var value = compiled.Expressions[expression.Index].Invoke(
+                        expression.IsMaster ? master : page, BindingFlags.DoNotWrapExceptions, null, null, null);
+                    // HtmlEncode(object) leaves IHtmlString values unencoded.
+                    output.Append(expression.Encode || value is System.Web.IHtmlString
+                        ? System.Web.HttpUtility.HtmlEncode(value)
+                        : value?.ToString());
+                    break;
             }
         }
         context.Response.ContentType = "text/html; charset=utf-8";

@@ -63,7 +63,7 @@ a:focus-visible, input:focus-visible { outline: 3px solid #90f4c9; outline-offse
     font-weight: 650;
     white-space: nowrap;
 }
-.status-badge span, .hero .eyebrow span { width: 7px; height: 7px; border-radius: 50%; background: #79e7b5; box-shadow: 0 0 12px #79e7b5aa; }
+.status-badge span[aria-hidden], .hero .eyebrow span { width: 7px; height: 7px; border-radius: 50%; background: #79e7b5; box-shadow: 0 0 12px #79e7b5aa; }
 
 .page-content { width: min(100% - 64px, 1136px); margin: 0 auto; flex: 1; }
 .hero { position: relative; padding: 100px 0 92px; max-width: 760px; }

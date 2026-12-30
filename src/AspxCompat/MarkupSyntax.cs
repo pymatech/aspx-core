@@ -5,8 +5,11 @@ namespace AspxCompat;
 
 internal static partial class MarkupSyntax
 {
-    [GeneratedRegex(@"<!--[\s\S]*?-->|<%[\s\S]*?%>|<![^>]*>|</?[A-Za-z][A-Za-z0-9:_-]*(?:[^>""']|""[^""]*""|'[^']*')*>", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"<!--[\s\S]*?-->|<%--[\s\S]*?--%>|<%[\s\S]*?%>|<![^>]*>|</?[A-Za-z][A-Za-z0-9:_-]*(?:<%[\s\S]*?%>|[^>""']|""(?:<%[\s\S]*?%>|[^""])*""|'(?:<%[\s\S]*?%>|[^'])*')*>", RegexOptions.CultureInvariant)]
     internal static partial Regex Tokens();
+
+    [GeneratedRegex(@"<%--[\s\S]*?--%>|<%[\s\S]*?%>", RegexOptions.CultureInvariant)]
+    internal static partial Regex ServerBlocks();
 
     [GeneratedRegex(@"^<(?<end>/)?(?<name>[A-Za-z][A-Za-z0-9:_-]*)(?<attrs>[\s\S]*?)(?<self>/)?>$", RegexOptions.CultureInvariant)]
     internal static partial Regex Tag();

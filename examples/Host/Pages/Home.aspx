@@ -13,7 +13,7 @@
                 <h2>Explore the samples</h2>
                 <p>Small examples, each exercising a piece of the compatibility layer.</p>
             </div>
-            <span class="section-count">03 / SAMPLES</span>
+            <span class="section-count">04 / SAMPLES</span>
         </div>
         <div class="sample-grid">
             <a class="sample-card" href="/Greeting.aspx">
@@ -33,6 +33,12 @@
                 <span class="card-title">Master page <span aria-hidden="true">&rarr;</span></span>
                 <span class="card-description">Explore master code-behind, shared controls, and page events.</span>
                 <span class="card-tag">COMPOSITION</span>
+            </a>
+            <a class="sample-card" href="/SessionDemo.aspx">
+                <span class="card-icon" aria-hidden="true">04</span>
+                <span class="card-title">Session <span aria-hidden="true">&rarr;</span></span>
+                <span class="card-description">Server expressions, page titles, and in-process session state.</span>
+                <span class="card-tag">SERVER STATE</span>
             </a>
         </div>
     </section>

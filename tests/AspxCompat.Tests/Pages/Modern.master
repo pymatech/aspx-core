@@ -1,0 +1,29 @@
+<%@ master language="C#" codebehind="Modern.master.cs" inherits="Fixtures.ModernMaster" %>
+<!DOCTYPE html>
+<html>
+<head runat="server">
+    <title><%: Page.Title %> - Site</title>
+    <link rel="icon" href="~/favicon.ico" />
+    <asp:PlaceHolder runat="server">
+        <%= Markup %>
+    </asp:PlaceHolder>
+    <test:Bundle runat="server" Path="~/Content/css" />
+</head>
+<body>
+    <%-- hidden <asp:Label ID="Ignored" runat="server" /> --%>
+    <!-- visible comment <%: Page.Title %> -->
+    <form runat="server">
+        <test:Scripts runat="server">
+            <Scripts>
+                <%-- ignored --%>
+                <test:Script Name="one" />
+            </Scripts>
+        </test:Scripts>
+        <a runat="server" class="brand" href="~/"><img src="/logo.png" /></a>
+        <a href="<%: Page.Title %>">literal</a>
+        <script>var title = "<%= Page.Title.Length %>";</script>
+        <asp:ContentPlaceHolder ID="MainContent" runat="server" />
+        <asp:Label ID="Visit" runat="server" />
+    </form>
+</body>
+</html>
