@@ -6,23 +6,60 @@ using Microsoft.Extensions.FileProviders;
 namespace EShopHarness;
 
 /// <summary>
-/// Everything needed to run the unchanged eShopLegacyWebForms About page, registered in
-/// code. The substitutes stand in for .NET Framework-only packages and are test aids,
-/// not implementations of bundling or ScriptManager.
+/// Everything needed to run the unchanged eShopLegacyWebForms pages with the application's
+/// own mock catalog service, registered in code. The substitutes stand in for .NET
+/// Framework-only packages and are test aids, not implementations of bundling or ScriptManager.
 /// </summary>
 public static class EShopCompatibility
 {
     public const string Revision = "63bc9ec4414d7e281dc9f9d7bdcf70030950457d";
     private static readonly string[] AssetDirectories = ["Content", "Scripts", "images", "fonts", "Pics"];
 
+    // The Entity Framework files in these folders are not needed by the mock service.
+    private static readonly string[] SourceFiles =
+    [
+        "Models/CatalogItem.cs",
+        "Models/CatalogBrand.cs",
+        "Models/CatalogType.cs",
+        "Models/Infrastructure/PreconfiguredData.cs",
+        "Services/ICatalogService.cs",
+        "Services/CatalogServiceMock.cs",
+        "ViewModel/PaginatedItemsViewModel.cs"
+    ];
+
+    private static readonly string[] Pages =
+    [
+        "Default.aspx", "About.aspx", "Contact.aspx",
+        "Catalog/Create.aspx", "Catalog/Details.aspx", "Catalog/Edit.aspx", "Catalog/Delete.aspx"
+    ];
+
     public static IServiceCollection AddEShopCompatibility(this IServiceCollection services, string applicationRoot) =>
         services.AddAspxCompatibility(options =>
         {
             options.SetApplicationRoot(applicationRoot);
-            options.AddPage("/About.aspx", Path.Combine(applicationRoot, "About.aspx"));
+            foreach (var page in Pages)
+                options.AddPage("/" + page, Path.Combine(applicationRoot, page));
+            foreach (var source in SourceFiles)
+                options.AddSourceFile(Path.Combine(applicationRoot, source));
             options.AddReference(typeof(log4net.ILog).Assembly);
             options.AddReference(typeof(System.Web.Optimization.Scripts).Assembly);
             options.AddNamespace("System.Web.Optimization");
+
+            // Stands in for the Autofac modules: a singleton mock service, injected into page properties.
+            var application = options.CompileApplication();
+            services.AddSingleton(
+                application.GetType("eShopLegacyWebForms.Services.ICatalogService"),
+                application.GetType("eShopLegacyWebForms.Services.CatalogServiceMock"));
+            options.InjectProperties();
+
+            // Mirrors App_Start/RouteConfig.cs.
+            options.MapPageRoute("Default", "", "~/Default.aspx");
+            options.MapPageRoute("ProductsByPageRoute", "Default/index/{index}/size/{size}", "~/Default.aspx");
+            options.MapPageRoute("CreateProductRoute", "Catalog/Create", "~/Catalog/Create.aspx");
+            options.MapPageRoute("EditProductRoute", "Catalog/Edit/{id}", "~/Catalog/Edit.aspx");
+            options.MapPageRoute("ProductDetailsRoute", "Catalog/Details/{id}", "~/Catalog/Details.aspx");
+            options.MapPageRoute("DeleteProductRoute", "Catalog/Delete/{id}", "~/Catalog/Delete.aspx");
+
             // Mirrors Session_Start in the application's Global.asax.cs, which is not compiled.
             options.EnableSession(session =>
             {

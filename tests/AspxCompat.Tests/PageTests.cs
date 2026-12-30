@@ -1,10 +1,8 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
-using System.Text.Json;
 using AspxCompat;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
@@ -125,7 +123,7 @@ public sealed class PageTests
         Assert.Contains("This footer comes from the content page.", initial);
         Assert.DoesNotContain("Experimental compatibility runtime.", initial);
         using var post = await client.PostAsync("/MasterDemo.aspx", Form(
-            ("__VIEWSTATE", State(initial)), ("Name", "<Pat>"), ("Submit", "Show")));
+            ("__VIEWSTATE", State(initial)), ("ctl00$MainContent$Name", "<Pat>"), ("ctl00$MainContent$Submit", "Show")));
         Assert.Equal(HttpStatusCode.OK, post.StatusCode);
         var result = await post.Content.ReadAsStringAsync();
         Assert.Contains("Hello, &lt;Pat&gt;", result);
@@ -171,7 +169,7 @@ public sealed class PageTests
         Assert.Contains(">MI PI PL ML PP MP</span>", initial);
         Assert.Contains("Content ready", initial);
         using var response = await client.PostAsync("/MasterLifecycle.aspx", Form(
-            ("__VIEWSTATE", State(initial)), ("MasterButton", "Master event")));
+            ("__VIEWSTATE", State(initial)), ("ctl00$MasterButton", "Master event")));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains(">MI PI PL ML MC PP MP</span>", await response.Content.ReadAsStringAsync());
         for (var i = 0; i < files.Length; i++)
@@ -186,7 +184,7 @@ public sealed class PageTests
         var initial = await client.GetStringAsync("/manual.aspx");
         Assert.Contains("No master lifecycle events", initial);
         using var response = await client.PostAsync("/manual.aspx", Form(
-            ("__VIEWSTATE", State(initial)), ("MasterButton", "Master event")));
+            ("__VIEWSTATE", State(initial)), ("ctl00$MasterButton", "Master event")));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains(">MC </span>", await response.Content.ReadAsStringAsync());
     }
@@ -334,21 +332,29 @@ public sealed class PageTests
     }
 
     [Fact]
-    public async Task Existing_page_state_without_css_classes_remains_valid()
+    public async Task Routed_page_binds_templates_validates_and_redirects()
     {
-        using var server = CreateServer();
+        using var server = CreateServer(options => options.MapPageRoute("Rows", "rows/{count}", "~/Binding.aspx"));
         using var client = server.GetTestClient();
-        var protector = server.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector("AspxCompat.PageState.v1");
-        var previousState = JsonSerializer.Serialize(new
-        {
-            Path = "/Styled.aspx",
-            Values = new Dictionary<string, string> { ["Result"] = "Restored" },
-            Buttons = new[] { "Apply" }
-        });
-        using var response = await client.PostAsync("/Styled.aspx", Form(
-            ("__VIEWSTATE", protector.Protect(previousState))));
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains(">Restored</span>", await response.Content.ReadAsStringAsync());
+        var two = await client.GetStringAsync("/rows/2");
+        Assert.Contains("<ul><li>&lt;row 1&gt;</li><li>&lt;row 2&gt;</li></ul>", Regex.Replace(two, @">\s+<", "><"));
+        Assert.DoesNotContain("No rows", two);
+        Assert.Contains("No rows", await client.GetStringAsync("/rows/0"));
+
+        Task<HttpResponseMessage> Submit(string amount, string color) => client.PostAsync("/rows/2", Form(
+            ("__VIEWSTATE", State(two)), ("Amount", amount), ("Colors", color), ("Submit", "Go")));
+
+        var invalid = await (await Submit("50", "Blue")).Content.ReadAsStringAsync();
+        Assert.Contains(">invalid</span>", invalid);
+        Assert.DoesNotContain("display:none", Regex.Match(invalid, "<span[^>]*>Out of range</span>").Value);
+        Assert.Contains(">Out of range</span>", invalid);
+        Assert.Contains(">Blue</span>", await (await Submit("5", "Blue")).Content.ReadAsStringAsync());
+
+        using var unknownOption = await Submit("5", "Green");
+        Assert.Equal(HttpStatusCode.BadRequest, unknownOption.StatusCode);
+        using var redirect = await Submit("1", "Red");
+        Assert.Equal(HttpStatusCode.Found, redirect.StatusCode);
+        Assert.Equal("/rows/0", redirect.Headers.Location?.ToString());
     }
 
     [Fact]

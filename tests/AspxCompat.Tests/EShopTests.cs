@@ -111,6 +111,104 @@ public sealed class EShopTests
         Assert.Contains("Site.Master(15): Master page server control 'webopt:BundleReference' is not supported", exception.Message);
     }
 
+    [EShopFact]
+    public async Task Catalog_list_is_routed_paged_and_data_bound()
+    {
+        using var server = CreateServer();
+        using var client = server.GetTestClient();
+
+        var first = await client.GetStringAsync("/");
+        Assert.Equal(10, Rows(first));
+        Assert.Contains(".NET Bot Black Hoodie", first);
+        Assert.Contains("src='/Pics/1.png'", first);
+        Assert.Contains("href=\"/Catalog/Edit/1\"", first);
+        Assert.Contains("href=\"/Catalog/Create\"", first);
+        Assert.Contains("Showing 10 of 12 products - Page 1 - 2", first);
+        Assert.Contains("class=\"esh-pager-item esh-pager-item--navigable esh-pager-item--hidden\" href=\"/Default/index/-1/size/10\"", first);
+        Assert.Contains("class=\"esh-pager-item esh-pager-item--navigable\" href=\"/Default/index/1/size/10\"", first);
+        Assert.DoesNotContain("<%", first);
+
+        var second = await client.GetStringAsync("/Default/index/1/size/5");
+        Assert.Equal(5, Rows(second));
+        Assert.Contains("Showing 5 of 12 products - Page 2 - 3", second);
+        Assert.Contains("href=\"/Default/index/0/size/5\"", second);
+        Assert.Contains("href=\"/Default/index/2/size/5\"", second);
+
+        Assert.Contains("<h2>Contact.</h2>", await client.GetStringAsync("/Contact.aspx"));
+    }
+
+    [EShopFact]
+    public async Task Catalog_items_can_be_created_edited_and_deleted_without_changing_sources()
+    {
+        var before = HashSources();
+        using var server = CreateServer();
+        using var client = server.GetTestClient();
+
+        var create = await client.GetStringAsync("/Catalog/Create");
+        Assert.Contains(">Azure</option>", create);
+        Assert.Contains("value=\"0.00\"", create);
+        Assert.Contains("The Name field is required.", create);
+        await PostBack(client, "/Catalog/Create", create, "[ Create ]",
+            ("Name", "Test <Mug>"), ("Description", "Created"), ("Brand", "2"), ("Type", "1"),
+            ("Price", "7.25"), ("Stock", "3"), ("Restock", "1"), ("Maxstock", "9"));
+
+        // Like a browser following the redirect: the mock links brand and type when the list loads.
+        Assert.Contains("Showing 10 of 13 products", await client.GetStringAsync("/"));
+        var created = await client.GetStringAsync("/Catalog/Details/13");
+        Assert.Contains("<span>Test <Mug></span>", created);
+        Assert.Contains("<span class=\"esh-price\">7.25</span>", created);
+
+        var edit = await client.GetStringAsync("/Catalog/Edit/13");
+        Assert.Contains("value=\"Test &lt;Mug&gt;\"", edit);
+        Assert.Contains("<option selected=\"selected\" value=\"2\">.NET</option>", edit);
+        await PostBack(client, "/Catalog/Edit/13", edit, "[ Save ]",
+            ("Name", "Renamed"), ("BrandDropDownList", "5"));
+
+        await client.GetStringAsync("/");
+        var edited = await client.GetStringAsync("/Catalog/Details/13");
+        Assert.Contains("<span>Renamed</span>", edited);
+        Assert.Contains("<span>Other</span>", edited);
+        Assert.Contains("<span>Created</span>", edited);
+
+        var delete = await client.GetStringAsync("/Catalog/Delete/13");
+        Assert.Contains("<span>Renamed</span>", delete);
+        await PostBack(client, "/Catalog/Delete/13", delete, "[ Delete ]");
+        Assert.Contains("Showing 10 of 12 products", await client.GetStringAsync("/"));
+        Assert.Equal(before, HashSources());
+    }
+
+    // Submits the rendered form the way a browser would, then expects Response.Redirect("~").
+    private static async Task PostBack(HttpClient client, string url, string html, string button,
+        params (string Id, string Value)[] changes)
+    {
+        var fields = new Dictionary<string, string>();
+        foreach (Match input in Regex.Matches(html, "<input [^>]*>"))
+        {
+            var name = Attribute(input.Value, "name");
+            if (name != null && (Attribute(input.Value, "type") != "submit" || Attribute(input.Value, "value") == button))
+                fields[name] = Attribute(input.Value, "value") ?? "";
+        }
+        foreach (Match select in Regex.Matches(html, "<select name=\"([^\"]+)\".*?</select>", RegexOptions.Singleline))
+        {
+            var selected = Regex.Match(select.Value, "<option selected=\"selected\" value=\"([^\"]*)\"");
+            fields[select.Groups[1].Value] = selected.Groups[1].Value;
+        }
+        foreach (var (id, value) in changes)
+            fields[fields.Keys.Single(name => name.EndsWith("$" + id, StringComparison.Ordinal))] = value;
+
+        using var response = await client.PostAsync(url, new FormUrlEncodedContent(fields));
+        Assert.Equal(HttpStatusCode.Found, response.StatusCode);
+        Assert.Equal("/", response.Headers.Location?.ToString());
+    }
+
+    private static string? Attribute(string tag, string name)
+    {
+        var match = Regex.Match(tag, $"\\s{name}=\"([^\"]*)\"");
+        return match.Success ? WebUtility.HtmlDecode(match.Groups[1].Value) : null;
+    }
+
+    private static int Rows(string html) => Regex.Matches(html, "class=\"esh-thumbnail\"").Count;
+
     private static string SessionInfo(string html)
     {
         var match = Regex.Match(html, "<span id=\"[^\"]*SessionInfoLabel\"[^>]*>([^<]+)</span>");

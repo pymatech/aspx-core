@@ -26,9 +26,10 @@ tests use an in-process ASP.NET Core server and run on macOS; they do not need
 lifecycle ordering, DI control registration, state tampering, error reporting,
 and fixture integrity.
 
-## Run the eShop About page
+## Run the eShop catalog application
 
-The unchanged `About.aspx`, `Site.Master`, and their code-behind from
+The unchanged Web Forms pages, masters, code-behind, models, and mock catalog
+service from
 [eShopModernizing](https://github.com/dotnet-architecture/eShopModernizing)
 (MIT license, .NET Framework 4.7.2) run through a separate harness:
 
@@ -37,22 +38,36 @@ The unchanged `About.aspx`, `Site.Master`, and their code-behind from
 dotnet run --project examples/EShop
 ```
 
-Set `ESHOP_ROOT` to use an existing copy of the `eShopLegacyWebForms` project
-directory. The eShop tests are skipped when the sources are absent. The harness
-uses the real `log4net` package, mirrors `Session_Start` in code, serves only the
-asset folders, and redirects `/` to `/About.aspx`.
+Open `/` for the paged catalog list. Create, details, edit, delete, About, and
+Contact are linked from there or routed as in the original `RouteConfig`. Set
+`ESHOP_ROOT` to use an existing copy of the `eShopLegacyWebForms` project
+directory. The eShop tests are skipped when the sources are absent.
+
+The harness declares in code what the application configures elsewhere: page
+routes, `Session_Start`, and a singleton `CatalogServiceMock` injected into page
+properties (in place of Autofac). `Global.asax` and the Entity Framework data
+access are not compiled or run; data is in memory and lost on restart. Only the
+asset folders are served.
 
 These **test substitutes are not implementations** of the Framework features:
 
-| Used by `Site.Master` | Substitute |
+| Used by the application | Substitute |
 | --- | --- |
 | `Scripts.Render` | Only `~/bundles/modernizr`, as a single script tag |
 | `webopt:BundleReference` | Only `~/Content/css`, as four unbundled stylesheet links |
 | `asp:ScriptManager` | jQuery, Bootstrap, and Respond script tags; **Web Forms and MS Ajax client scripts are omitted** |
 
-Unknown bundle paths or script names fail. Only `About.aspx` is registered;
-the other eShop pages need features that are not implemented. Output has not
-been compared with .NET Framework.
+Unknown bundle paths or script names fail. Output has not been compared with
+.NET Framework.
+
+Behavior that comes from the application itself:
+
+- Create and Save check `ModelState.IsValid`, not `Page.IsValid`, so the server
+  validators do not stop the handler. Only client script blocks invalid input.
+- Details and Delete render stored text in labels without encoding, and the
+  create and edit pages disable request validation. Treat this as a stored
+  cross-site scripting risk in the original application.
+- The mock service attaches a new item's brand and type when the list loads.
 
 ## Register pages and controls
 
@@ -72,10 +87,10 @@ app.UseAspxCompatibility();
 ```
 
 Registered controls derive from `System.Web.UI.WebControls.WebControl`,
-implement `Render()`, and are created using the current request's DI scope.
-Register their constructor dependencies with the usual `builder.Services`
-methods. Built-in `asp:Label`, `asp:TextBox`, and `asp:Button` are registered
-automatically. Only explicitly registered routes are served; other requests
+implement `Render()` (returning HTML), and are created using the current
+request's DI scope. Register their constructor dependencies with the usual
+`builder.Services` methods. The built-in controls listed below are registered
+automatically. Only registered pages and routes are served; other requests
 continue through the ASP.NET Core pipeline.
 
 Further options:
@@ -84,6 +99,16 @@ Further options:
 options.AddNamespace("My.Helpers");   // like <pages><namespaces> in web.config
 options.AddMarkupSubstitute("vendor:Widget", element => "<div></div>");
 options.EnableSession(session => session["User"] = "test", TimeSpan.FromMinutes(20));
+
+// Call after SetApplicationRoot. "{id}" appears in Page.RouteData.Values.
+options.MapPageRoute("Details", "Items/Details/{id}", "~/Items/Details.aspx");
+
+// Set public page and master properties from request services.
+options.InjectProperties();
+
+// Compile early to register types that exist only in application source.
+var application = options.CompileApplication();   // after all AddSourceFile/AddReference calls
+builder.Services.AddSingleton(application.GetType("My.IService"), application.GetType("My.Service"));
 ```
 
 A markup substitute replaces a server element with trusted HTML produced from
@@ -129,53 +154,51 @@ Reports can contain sensitive file names; handle them as application data.
 
 As a baseline, the unchanged eShopModernizing Web Forms application at revision
 `63bc9ec4414d7e281dc9f9d7bdcf70030950457d` scans as 11 markup files and 36 C#
-files. It uses data-bound expressions, validators, and controls not yet
-supported by this runtime; **only its About page runs here** (see above).
+files. Its seven main pages run here (see above); the unused mobile master and
+view switcher have not been tried.
 
 ## Current supported subset
 
 - One C# `Page` directive, with `Inherits`, `CodeFile` or `CodeBehind`,
-  `Language`, and optionally `AutoEventWireup`. The code-behind must be a C#
-  partial class in a file alongside the page.
-- `<%: %>` (HTML encoded) and `<%= %>` expressions in markup (in a master, it
-  needs code-behind), and `<%-- --%>` comments. `<% %>` code blocks,
-  `<%# %>` data binding, and expressions in server control attributes are not
-  supported.
-- The `Title` directive attribute and `Page.Title`; server `head`,
-  `<a runat="server">`, and `asp:PlaceHolder`, without IDs or code access.
-- `Page.Session`, `HttpContext.Current.Session`, `HttpUtility`-style encoding via
-  `Server`, and `VirtualPathUtility.ToAbsolute`. `HttpContext` exposes no
-  request or response APIs.
-- Literal HTML, one `<form runat="server">`, and empty `asp:Label`,
-  `asp:TextBox`, and `asp:Button` controls with quoted attributes. Controls
-  support `ID`, `Text`, `CssClass`, and `runat`; buttons also support `OnClick`. Explicit
-  empty closing tags or self-closing tags are accepted. Server controls must
-  have unique C# identifier IDs inside the form.
-- Existing `<page>.aspx.designer.cs` fields are compiled alongside the
-  code-behind; missing control fields are generated in memory. Incompatible
-  field types fail explicitly.
-- A `.master` page may contain a server form and named
-  `asp:ContentPlaceHolder` elements. A page may fill those with
-  `asp:Content`, including supported page controls; an unfilled placeholder
-  renders its default content. Masters with a C# `CodeBehind` or `CodeFile`
-  and `Inherits` also support the same flat controls and designer fields as
-  pages. Master and page controls must have distinct IDs; naming containers
-  are not implemented. Markup-only masters cannot contain master-owned server
-  controls. `Page.Master` and `MasterPage.Page` link the two instances.
+  `Language`, and optionally `AutoEventWireup`, `Title`, and `MasterPageFile`.
+  `ValidateRequest` and `Debug` are accepted and have no effect. The
+  code-behind must be a C# partial class in a file alongside the page.
+- `<%: %>` (HTML encoded) and `<%= %>` expressions, `<%# %>` and `<%#: %>`
+  data binding (with a typed `Item` in a `ListView` item template), and
+  `<%-- --%>` comments. In server control attributes, only `<%# %>` and
+  `<%$ RouteUrl:RouteName=... %>` are supported. `<% %>` code blocks, other
+  resource expressions, and `Eval`/`DataBinder` are not.
+- Controls: `asp:Label`, `TextBox`, `Button`, `HyperLink`, `Image`,
+  `DropDownList` (including `DataSource` and `SelectMethod`), `ListView`
+  (layout, item, and empty-data templates), `PlaceHolder`,
+  `ContentPlaceHolder`, `RequiredFieldValidator`, and `RangeValidator`; server
+  `head`, `<a runat="server">`, and one server `form`. Only the properties
+  implemented on these classes can be set; others fail.
+- Page and master code-behind fields, including existing designer files.
+  Missing fields are generated in memory and incompatible types fail.
+- One level of master page, with `asp:Content` and default placeholder
+  content. Masters and placeholders are naming containers, so posted names and
+  client IDs look like `ctl00$MainContent$Name` and `MainContent_Name`.
   Set the application root in code to resolve `~/` master paths. Relative
   master paths must remain inside that root (or the page's directory if no
   root was configured). Code-behind filenames are matched case-insensitively
   if there is no exact match, with ambiguous matches rejected.
-- `Page.IsPostBack`, `Server.HtmlEncode`,
-  automatic `Page_Init`, `Page_Load`, and `Page_PreRender`, and button click
-  handlers. The prototype raises Init, restores saved text and posted text,
-  raises Load and the clicked button event, then raises PreRender. With a
-  master, Init runs on the master first; Load and PreRender run on the page
+- Page routes, `RouteData`, `GetRouteUrl`, `ResolveUrl`, `Response.Redirect`,
+  `ModelState` (always valid unless code adds errors), `Page.IsValid`,
+  `Page.Session`, `Server` encoding, and `VirtualPathUtility.ToAbsolute`.
+- Init, saved state and posted values, Load, validation and button click, then
+  PreRender. Init runs on the master first; Load and PreRender run on the page
   first. This is a limited lifecycle, not full Web Forms behavior.
-- A protected, page-bound hidden field for control text, CSS classes, and
-  permitted button IDs. Missing, altered, cross-page, or duplicate state and invalid button
+- A protected, page-bound hidden field holding the properties that changed
+  since the page was built, and the permitted button IDs. Missing, altered,
+  cross-page, or duplicate state, unknown drop-down values, and invalid button
   events are rejected. This is a prototype-specific format, **not** Web Forms
   view state or event validation interoperability.
+- `ListView` items are not kept in page state. A postback must bind the list
+  again, or rendering fails. Input controls, buttons, and validators inside
+  data-bound templates are rejected, so item commands are not supported.
+- Validators use a small inline script in place of `WebUIValidation.js`.
+  `Currency` checks in the browser assume `en-US` number formatting.
 
 `Label.Text` is rendered as HTML, matching the relevant Web Forms behavior.
 Encode untrusted text explicitly, as in the example. Static markup and custom
@@ -187,14 +210,13 @@ for supported parser errors and C# compilation errors. Compilation references
 the .NET runtime, the compatibility library, registered control assemblies,
 and explicitly registered assemblies.
 
-Server code blocks, additional directives, nested master pages, user
-controls, nested server controls, HTML server controls,
-arbitrary control properties/events, binding, validators, naming containers,
-request/response APIs, `Global.asax`, full lifecycle behavior, and existing framework
-assemblies are not implemented. Unsupported constructs should not be assumed to work; C#
-features depending on unimplemented APIs produce compilation errors. Web
-application projects using `CodeBehind` also need the referenced source file
-available to this prototype.
+Server code blocks, additional directives, nested master pages, user controls,
+`GridView` and `Repeater`, `__doPostBack` events (such as `AutoPostBack`),
+dynamic controls, `Request`, `Global.asax`, full lifecycle behavior, and
+existing framework assemblies are not implemented. Unsupported constructs
+should not be assumed to work; C# features depending on unimplemented APIs
+produce compilation errors. Web application projects using `CodeBehind` also
+need the referenced source file available to this prototype.
 
 ## Security and production status
 
@@ -215,8 +237,8 @@ marked `Secure` only on HTTPS requests.
 1. Compare representative fixtures against .NET Framework 4.8 on Windows,
    including emitted IDs, lifecycle order, post data, and state semantics.
 2. Run the inventory tool on the target application to rank missing features.
-3. Implement naming containers, dynamic controls, state and event semantics,
-   and security protections before adding data-bound controls.
-4. Run the eShop catalog list page (`Default.aspx`) unchanged.
+3. Implement `__doPostBack` events, `Repeater`/`GridView` with item commands,
+   user controls, and the common `Request` APIs, in the order the inventory shows.
+4. Add CSRF protection and request validation.
 5. Add additional controls and APIs only as required by measured
    compatibility tests. Maintain a documented support matrix.

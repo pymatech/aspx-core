@@ -134,14 +134,16 @@ public sealed class ServerMarkupTests : IDisposable
     }
 
     [Theory]
-    [InlineData("<% var x = 1; %>", "(3): Server code blocks, data binding")]
-    [InlineData("<%# Eval(\"x\") %>", "(3): Server code blocks, data binding")]
-    [InlineData("<div><!-- <% Secret(); %> --></div>", "(3): Server code blocks, data binding")]
+    [InlineData("<% var x = 1; %>", "(3): Server code blocks, resource expressions")]
+    [InlineData("<%$ AppSettings:x %>", "(3): Server code blocks, resource expressions")]
+    [InlineData("<div><!-- <% Secret(); %> --></div>", "(3): Server code blocks, resource expressions")]
     [InlineData("<%-- open %>", "(3): Unterminated server comment")]
     [InlineData("<asp:Label ID=\"a\" runat=\"server\" Text='<%: 1 %>' />", "(3): Server expressions in server control attributes")]
     [InlineData("<webopt:BundleReference runat=\"server\" />", "(3): Unregistered server control 'webopt:BundleReference'")]
     [InlineData("<asp:PlaceHolder runat=\"server\">", "Missing closing tag for server element 'asp:PlaceHolder'")]
     [InlineData("<%: Missing %>", "Titles.aspx(3,")]
+    [InlineData("<asp:ListView ID=\"l\" runat=\"server\"><ItemTemplate><asp:TextBox runat=\"server\" /></ItemTemplate></asp:ListView>",
+        "'asp:TextBox' is not supported inside a data-bound template")]
     public async Task Unsupported_server_markup_fails_with_source_location(string markup, string expected)
     {
         var source = File.ReadAllText(Path.Combine(Pages, "Titles.aspx.cs"));

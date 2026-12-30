@@ -14,7 +14,7 @@ internal static partial class MarkupSyntax
     [GeneratedRegex(@"^<(?<end>/)?(?<name>[A-Za-z][A-Za-z0-9:_-]*)(?<attrs>[\s\S]*?)(?<self>/)?>$", RegexOptions.CultureInvariant)]
     internal static partial Regex Tag();
 
-    [GeneratedRegex(@"\G\s*(?<name>[A-Za-z_][A-Za-z0-9:_-]*)\s*=\s*(?:""(?<value>[^""]*)""|'(?<value>[^']*)')", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\G\s*(?<name>[A-Za-z_][A-Za-z0-9:_-]*)\s*=\s*(?:""(?<value>(?:<%[\s\S]*?%>|[^""])*)""|'(?<value>(?:<%[\s\S]*?%>|[^'])*)')", RegexOptions.CultureInvariant)]
     private static partial Regex Attribute();
 
     internal static Dictionary<string, string> Attributes(string source, Action<string> fail)
@@ -26,7 +26,8 @@ internal static partial class MarkupSyntax
             if (string.IsNullOrWhiteSpace(source[i..])) break;
             var match = Attribute().Match(source, i);
             if (!match.Success) { fail("Attributes must have quoted values."); break; }
-            if (!result.TryAdd(match.Groups["name"].Value, WebUtility.HtmlDecode(match.Groups["value"].Value)))
+            var value = match.Groups["value"].Value;
+            if (!result.TryAdd(match.Groups["name"].Value, value.StartsWith("<%", StringComparison.Ordinal) ? value : WebUtility.HtmlDecode(value)))
                 fail($"Duplicate attribute '{match.Groups["name"].Value}'.");
             i += match.Length;
         }

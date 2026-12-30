@@ -7,7 +7,7 @@
         <p class="page-intro">This page lives inside a shared master layout. Submit a name to trigger a page-level event and update the master status.</p>
         <div class="demo-card">
             <span class="card-label">TRY IT OUT</span>
-            <label for="Name">Your name</label>
+            <label for="MainContent_Name">Your name</label>
             <div class="input-row">
                 <asp:TextBox ID="Name" runat="server" CssClass="form-input" />
                 <asp:Button ID="Submit" runat="server" CssClass="primary-action" Text="Show" OnClick="Submit_Click" />

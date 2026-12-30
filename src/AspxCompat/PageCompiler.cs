@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text;
@@ -6,6 +7,8 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
 namespace AspxCompat;
+
+internal sealed record ApplicationAssembly(Assembly Assembly, ImmutableArray<byte> Image);
 
 internal sealed record CompiledPage(ParsedPage Markup, Type PageType, Type? MasterType, IReadOnlyDictionary<int, MethodInfo> Expressions);
 
@@ -31,24 +34,19 @@ internal sealed class PageCompiler(AspxCompatibilityOptions options)
             var masterDesigner = master.Path + ".designer.cs";
             if (File.Exists(masterDesigner)) paths.Add(masterDesigner);
         }
-        paths.AddRange(options.SourceFiles);
         var trees = paths.Distinct(pathComparer)
             .Select(p => CSharpSyntaxTree.ParseText(File.ReadAllText(p), path: p))
             .ToList();
 
-        var references = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")
-            ?? throw new InvalidOperationException("The runtime did not provide platform assembly references."))
-            .Split(Path.PathSeparator)
-            .Append(typeof(System.Web.UI.Page).Assembly.Location)
-            .Concat(options.Controls.Values.Select(t => t.Assembly.Location))
-            .Concat(options.References.Select(a => a.Location))
-            .Distinct(pathComparer)
-            .Select(p => MetadataReference.CreateFromFile(p))
-            .ToArray();
+        var application = options.Application;
+        var references = References(options);
+        if (application != null)
+            references.Add(MetadataReference.CreateFromImage(application.Image));
+        // Every page assembly shares one name so the application assembly can expose its internals.
         var compilation = CSharpCompilation.Create(
-            "AspxPage_" + Guid.NewGuid().ToString("N"), trees, references,
+            PageAssemblyName, trees, references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        var expressions = parsed.Parts.OfType<ExpressionPart>().ToArray();
+        var expressions = parsed.Expressions;
         var orphan = expressions.FirstOrDefault(e => e.IsMaster && parsed.Master == null);
         if (orphan != null)
             throw new InvalidOperationException($"{orphan.Path}({orphan.Line}): Server expressions in a master page require a code-behind.");
@@ -69,25 +67,32 @@ internal sealed class PageCompiler(AspxCompatibilityOptions options)
                 if (symbol?.GetMembers(id).OfType<IFieldSymbol>().Any() != true)
                     generated.Append("protected global::").Append(type.FullName!.Replace('+', '.')).Append(' ').Append(id).Append(";\n");
             foreach (var expression in expressions.Where(e => e.IsMaster == isMaster))
-                generated.Append("public object __AspxExpression").Append(expression.Index).Append("() { return (\n#line ")
+            {
+                generated.Append("public object __AspxExpression").Append(expression.Index)
+                    .Append("(global::System.Web.UI.Control __container) {\n");
+                if (expression.InItemTemplate)
+                {
+                    generated.Append("var Container = (global::System.Web.UI.WebControls.ListViewDataItem)__container;\n");
+                    if (expression.ItemType.Length > 0)
+                        generated.Append("var Item = (global::").Append(expression.ItemType).Append(")Container.DataItem;\n");
+                }
+                generated.Append("return (\n#line ")
                     .Append(expression.Line).Append(" \"").Append(expression.Path).Append("\"\n")
                     .Append(expression.Code).Append("\n#line default\n); }\n");
+            }
             generated.Append("}\n");
             if (ns != null) generated.Append("}\n");
         }
 
-        GenerateMembers(parsed.ClassName, parsed.Controls.Where(c => !c.IsMaster).Select(c => (c.Id, c.Type)), isMaster: false);
+        IEnumerable<(string, Type)> Fields(bool isMaster) =>
+            parsed.Fields.Where(f => f.IsMaster == isMaster && f.Required).Select(f => (f.Id, f.Type));
+
+        GenerateMembers(parsed.ClassName, Fields(false), isMaster: false);
         if (parsed.Master is { } masterDefinition)
-            GenerateMembers(masterDefinition.ClassName, parsed.Controls.Where(c => c.IsMaster).Select(c => (c.Id, c.Type))
-                .Concat(masterDefinition.Placeholders.Select(id => (id, typeof(System.Web.UI.WebControls.ContentPlaceHolder)))), isMaster: true);
+            GenerateMembers(masterDefinition.ClassName, Fields(true), isMaster: true);
         compilation = compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(generated.ToString(), path: path + ".generated.cs"));
-        using var output = new MemoryStream();
-        var result = compilation.Emit(output);
-        if (!result.Success)
-            throw new InvalidOperationException("Page compilation failed:" + Environment.NewLine +
-                string.Join(Environment.NewLine, result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
-        output.Position = 0;
-        var assembly = AssemblyLoadContext.Default.LoadFromStream(output);
+        using var output = new MemoryStream(Emit(compilation, "Page"));
+        var assembly = new PageLoadContext(application?.Assembly).LoadFromStream(output);
         var type = assembly.GetType(parsed.ClassName, throwOnError: true)!;
         if (!typeof(System.Web.UI.Page).IsAssignableFrom(type) || type.IsAbstract)
             throw new InvalidOperationException($"{path}: '{parsed.ClassName}' must be a non-abstract System.Web.UI.Page.");
@@ -101,6 +106,51 @@ internal sealed class PageCompiler(AspxCompatibilityOptions options)
         var methods = expressions.ToDictionary(e => e.Index,
             e => (e.IsMaster ? masterType! : type).GetMethod("__AspxExpression" + e.Index)!);
         return new CompiledPage(parsed, type, masterType, methods);
+    }
+
+    private const string PageAssemblyName = "AspxPages";
+
+    private sealed class PageLoadContext(Assembly? application) : AssemblyLoadContext
+    {
+        protected override Assembly? Load(AssemblyName assemblyName) =>
+            application != null && assemblyName.Name == application.GetName().Name ? application : null;
+    }
+
+    private static List<MetadataReference> References(AspxCompatibilityOptions options)
+    {
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        return ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")
+            ?? throw new InvalidOperationException("The runtime did not provide platform assembly references."))
+            .Split(Path.PathSeparator)
+            .Append(typeof(System.Web.UI.Page).Assembly.Location)
+            .Concat(options.Controls.Values.Select(t => t.Assembly.Location))
+            .Concat(options.References.Select(a => a.Location))
+            .Distinct(comparer)
+            .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p))
+            .ToList();
+    }
+
+    private static byte[] Emit(CSharpCompilation compilation, string kind)
+    {
+        using var output = new MemoryStream();
+        var result = compilation.Emit(output);
+        return result.Success
+            ? output.ToArray()
+            : throw new InvalidOperationException($"{kind} compilation failed:" + Environment.NewLine +
+                string.Join(Environment.NewLine, result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
+    }
+
+    /// <summary>Compiles the registered shared sources once so every page sees the same types.</summary>
+    internal static ApplicationAssembly CompileApplication(AspxCompatibilityOptions options)
+    {
+        var trees = options.SourceFiles.Distinct()
+            .Select(p => CSharpSyntaxTree.ParseText(File.ReadAllText(p), path: p))
+            .Append(CSharpSyntaxTree.ParseText(
+                $"[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"{PageAssemblyName}\")]"));
+        var image = Emit(CSharpCompilation.Create("AspxApplication_" + Guid.NewGuid().ToString("N"), trees, References(options),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)), "Application");
+        using var stream = new MemoryStream(image);
+        return new ApplicationAssembly(AssemblyLoadContext.Default.LoadFromStream(stream), [.. image]);
     }
 
     private static string ResolveFile(string directory, string fileName)

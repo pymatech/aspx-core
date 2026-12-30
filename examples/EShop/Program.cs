@@ -19,6 +19,4 @@ builder.Services.AddEShopCompatibility(root);
 var app = builder.Build();
 app.UseEShopAssets(root);
 app.UseAspxCompatibility();
-// Harness convenience: Default.aspx is not supported yet.
-app.MapGet("/", () => Results.Redirect("/About.aspx"));
 app.Run();

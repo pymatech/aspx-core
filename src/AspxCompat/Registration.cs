@@ -13,7 +13,12 @@ public sealed class AspxCompatibilityOptions
 {
     internal Dictionary<string, string> Pages { get; } = new(StringComparer.OrdinalIgnoreCase);
     internal Dictionary<string, Type> Controls { get; } = new(StringComparer.OrdinalIgnoreCase);
+    internal List<PageRoute> Routes { get; } = [];
     internal List<string> SourceFiles { get; } = [];
+    private Lazy<ApplicationAssembly>? application;
+    internal ApplicationAssembly? Application =>
+        SourceFiles.Count == 0 ? null : (application ??= new(() => PageCompiler.CompileApplication(this))).Value;
+    internal bool PropertyInjection { get; private set; }
     internal List<Assembly> References { get; } = [];
     internal Dictionary<string, Func<MarkupElement, string>> Substitutes { get; } = new(StringComparer.OrdinalIgnoreCase);
     internal List<string> Namespaces { get; } = [];
@@ -65,6 +70,35 @@ public sealed class AspxCompatibilityOptions
         Pages.Add(requestPath, Path.GetFullPath(aspxPath));
     }
 
+    /// <summary>Maps a URL pattern such as "Catalog/Edit/{id}" to a page, like RouteCollection.MapPageRoute.</summary>
+    public void MapPageRoute(string routeName, string routeUrl, string physicalFile)
+    {
+        if (ApplicationRoot == null)
+            throw new InvalidOperationException("Call SetApplicationRoot before mapping page routes.");
+        if (Routes.Any(r => r.Name.Equals(routeName, StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException($"A route named '{routeName}' is already registered.", nameof(routeName));
+        Routes.Add(PageRoute.Create(routeName, routeUrl, physicalFile));
+    }
+
+    internal string MapPath(string virtualPath) => Path.GetFullPath(virtualPath[2..], ApplicationRoot!);
+
+    internal string RouteUrl(string routeName, object? parameters, string applicationPath) =>
+        Routes.FirstOrDefault(r => r.Name.Equals(routeName, StringComparison.OrdinalIgnoreCase))?.Url(parameters, applicationPath)
+        ?? throw new InvalidOperationException($"No route named '{routeName}' is registered.");
+
+    /// <summary>
+    /// Sets public properties declared by page and master code-behind from request services,
+    /// like container property injection in Web Forms applications.
+    /// </summary>
+    public void InjectProperties() => PropertyInjection = true;
+
+    /// <summary>
+    /// Compiles the shared source files now and returns the assembly, so its types can be
+    /// registered with dependency injection. No source files can be added afterwards.
+    /// </summary>
+    public Assembly CompileApplication() =>
+        Application?.Assembly ?? throw new InvalidOperationException("Add source files before compiling the application.");
+
     public void AddControl<T>(string tagName) where T : WebControl
     {
         if (string.IsNullOrWhiteSpace(tagName) || !tagName.Contains(':'))
@@ -79,6 +113,8 @@ public sealed class AspxCompatibilityOptions
             throw new ArgumentException("Source files must be C# files.", nameof(path));
         if (!File.Exists(fullPath))
             throw new FileNotFoundException("The shared source file was not found.", fullPath);
+        if (application != null)
+            throw new InvalidOperationException("Source files cannot be added after the application is compiled.");
         SourceFiles.Add(fullPath);
     }
 
@@ -99,6 +135,12 @@ public static class AspxCompatibilityExtensions
         options.AddControl<Label>("asp:Label");
         options.AddControl<TextBox>("asp:TextBox");
         options.AddControl<Button>("asp:Button");
+        options.AddControl<HyperLink>("asp:HyperLink");
+        options.AddControl<Image>("asp:Image");
+        options.AddControl<DropDownList>("asp:DropDownList");
+        options.AddControl<RequiredFieldValidator>("asp:RequiredFieldValidator");
+        options.AddControl<RangeValidator>("asp:RangeValidator");
+        options.Controls.Add("asp:ListView", typeof(ListView));
         configure(options);
         services.AddSingleton(options);
         services.AddDataProtection();

@@ -139,20 +139,25 @@ internal static class MasterPageComposer
                 result.Master?.Placeholders.Add(id);
                 var end = token.Index + token.Length;
                 var defaultStart = end;
+                // The placeholder tags stay around the content so it remains a naming container.
+                result.Append(new SourceFragment(masterPath, master, offset, token.Index - offset));
                 if (!tag.Groups["self"].Success)
                 {
                     var closing = FindClosing(masterTokens, i + 1, "asp:ContentPlaceHolder", masterPath, master, token.Index);
                     ValidateMasterContent(masterTokens, i + 1, closing, masterPath, master, options, result.Master != null);
                     end = masterTokens[closing].Index + masterTokens[closing].Length;
                     var defaultLength = masterTokens[closing].Index - defaultStart;
-                    result.Append(new SourceFragment(masterPath, master, offset, token.Index - offset));
+                    result.Append(new SourceFragment(masterPath, master, token.Index, token.Length));
                     result.Append(contents.TryGetValue(id, out var content) ? content : new SourceFragment(masterPath, master, defaultStart, defaultLength));
+                    result.Append(new SourceFragment(masterPath, master, masterTokens[closing].Index, masterTokens[closing].Length));
                     i = closing;
                 }
                 else
                 {
-                    result.Append(new SourceFragment(masterPath, master, offset, token.Index - offset));
+                    var open = token.Value[..^2].TrimEnd() + ">";
+                    result.Append(Generated(masterPath, master, token.Index, open));
                     if (contents.TryGetValue(id, out var content)) result.Append(content);
+                    result.Append(Generated(masterPath, master, token.Index, "</asp:ContentPlaceHolder>"));
                 }
                 if (contents.ContainsKey(id)) used.Add(id);
                 offset = end;
@@ -167,6 +172,13 @@ internal static class MasterPageComposer
             if (!used.Contains(id))
                 throw Error(pagePath, page, content.Start, $"No content placeholder named '{id}' exists in the master page.");
         return result;
+    }
+
+    // Text that is not in the file, reported at the line of the tag it completes.
+    private static SourceFragment Generated(string path, string source, int position, string text)
+    {
+        var lines = new string('\n', source.AsSpan(0, position).Count('\n'));
+        return new SourceFragment(path, lines + text, lines.Length, text.Length);
     }
 
     private static Dictionary<string, SourceFragment> ReadContents(string page, string path, List<Match> tokens, Match directive)

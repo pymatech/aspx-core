@@ -21,7 +21,13 @@ namespace System.Web
         private static readonly AsyncLocal<HttpContext?> current = new();
         private HttpSessionState? session;
 
-        internal HttpContext(string applicationPath) => ApplicationPath = applicationPath;
+        internal HttpContext(string applicationPath, Func<string, object?, string, string>? routeUrls = null)
+        {
+            ApplicationPath = applicationPath;
+            this.routeUrls = routeUrls;
+        }
+
+        private readonly Func<string, object?, string, string>? routeUrls;
 
         public static HttpContext? Current
         {
@@ -31,10 +37,38 @@ namespace System.Web
 
         internal string ApplicationPath { get; }
 
+        public HttpResponse Response { get; } = new();
+
+        internal string RouteUrl(string routeName, object? parameters) =>
+            routeUrls?.Invoke(routeName, parameters, ApplicationPath)
+            ?? throw new InvalidOperationException($"No route named '{routeName}' is registered.");
+
         public HttpSessionState Session
         {
             get => session ?? throw new InvalidOperationException("Session state is not enabled. Call EnableSession when registering ASPX compatibility.");
             internal set => session = value;
+        }
+    }
+
+    internal sealed class ResponseEndedException : Exception;
+
+    public sealed class HttpResponse
+    {
+        internal string? RedirectLocation { get; private set; }
+
+        public bool IsRequestBeingRedirected => RedirectLocation != null;
+
+        public void Redirect(string url) => Redirect(url, endResponse: true);
+
+        public void Redirect(string url, bool endResponse)
+        {
+            ArgumentNullException.ThrowIfNull(url);
+            if (url.Contains('\r') || url.Contains('\n'))
+                throw new ArgumentException("Redirect URLs cannot contain line breaks.", nameof(url));
+            RedirectLocation = url == "~" || url.StartsWith("~/", StringComparison.Ordinal)
+                ? HttpContext.Current!.ApplicationPath + url[Math.Min(url.Length, 2)..]
+                : url;
+            if (endResponse) throw new ResponseEndedException();
         }
     }
 
